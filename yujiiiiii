@@ -1,0 +1,149 @@
+--[[ 
+    YUJI M1 - HEAVY ANIMATION FIX
+    Priority: Action4 | Weight: 1000 | Task Optimized
+--]]
+
+task.spawn(function()
+    local UserInputService = game:GetService("UserInputService")
+    local Players = game:GetService("Players")
+    local TweenService = game:GetService("TweenService")
+    local RunService = game:GetService("RunService")
+
+    local player = Players.LocalPlayer
+    local character = player.Character or player.CharacterAdded:Wait()
+    local humanoid = character:WaitForChild("Humanoid")
+    local animator = humanoid:WaitForChild("Animator")
+    local HRP = character:WaitForChild("HumanoidRootPart")
+    local Torso = character:WaitForChild("Torso")
+    local RShoulder = Torso:WaitForChild("Right Shoulder")
+
+    local combo, totalM1Count, lastM1Time = 1, 0, 0
+    local isAttacking, onCooldown = false, false
+    local flinging = false
+    local flingDuration = 2 
+
+    local function newAnim(id)
+        local anim = Instance.new("Animation")
+        anim.AnimationId = "rbxassetid://" .. id
+        return anim
+    end
+
+    local tracks = {
+        m1_1 = animator:LoadAnimation(newAnim(204062532)),
+        m1_2 = animator:LoadAnimation(newAnim(128853357)),
+        m1_3 = animator:LoadAnimation(newAnim(204062532)),
+        m1_4 = animator:LoadAnimation(newAnim(128853357))
+    }
+
+    for _, track in pairs(tracks) do 
+        track.Priority = Enum.AnimationPriority.Action4 
+    end
+
+    -- Fling Motoru
+    RunService.Heartbeat:Connect(function()
+        if flinging and HRP and HRP.Parent then
+            local velocity = HRP.Velocity
+            HRP.Velocity = ((velocity * 10000) + Vector3.new(0, 10000, 0))
+            RunService.RenderStepped:Wait()
+            if HRP then HRP.Velocity = velocity end
+        end
+    end)
+
+    local function performM1()
+        if onCooldown or isAttacking then return end
+        
+        -- Önceki gyroları temizle
+        for _, obj in pairs(HRP:GetChildren()) do if obj.Name == "M1_Visual_Gyro" then obj:Destroy() end end
+        
+        -- Diğer tüm animasyonları durdur (Ezici etki)
+        for _, track in pairs(animator:GetPlayingAnimationTracks()) do
+            track:Stop(0.1)
+        end
+        
+        local currentTime = tick()
+        if currentTime - lastM1Time > 1.0 then combo = 1 end
+        isAttacking, lastM1Time, totalM1Count = true, currentTime, totalM1Count + 1
+        
+        local currentTrack = tracks["m1_" .. combo]
+
+        if combo == 2 or combo == 4 then
+            local initialCFrame = HRP.CFrame 
+            currentTrack:Play(0.05, 1000, 1) -- Weight 1000: Diğerlerini ezer
+            currentTrack:AdjustSpeed(2.2) 
+            
+            local sUp = TweenService:Create(RShoulder, TweenInfo.new(0.12), {C0 = CFrame.new(1, 0.7, 0) * CFrame.Angles(0, math.rad(90), math.rad(40))})
+            sUp:Play()
+            
+            task.wait(0.1) 
+            currentTrack:AdjustSpeed(0)
+            local frozenPos = currentTrack.TimePosition
+            local freezing = true
+            
+            task.spawn(function()
+                local t = tick()
+                while freezing and tick() - t < 0.5 do 
+                    currentTrack.TimePosition = frozenPos
+                    RunService.Heartbeat:Wait() 
+                end
+            end)
+
+            humanoid.AutoRotate = false
+            local bg = Instance.new("BodyGyro", HRP)
+            bg.Name = "M1_Visual_Gyro"
+            bg.MaxTorque = Vector3.new(0, math.huge, 0)
+            bg.P, bg.D = 100000, 800
+            bg.CFrame = initialCFrame
+            bg.Parent = HRP
+
+            local tBack = TweenService:Create(bg, TweenInfo.new(0.08), {CFrame = initialCFrame * CFrame.Angles(0, math.rad(5), 0)})
+            tBack:Play()
+
+            task.wait(0.08) 
+            freezing = false 
+            currentTrack:AdjustSpeed(3.5) 
+            
+            local tOut = TweenService:Create(bg, TweenInfo.new(0.1, Enum.EasingStyle.Quart), {CFrame = initialCFrame * CFrame.Angles(0, math.rad(-85), 0)})
+            local tReset = TweenService:Create(bg, TweenInfo.new(0.12), {CFrame = initialCFrame})
+            local sRes = TweenService:Create(RShoulder, TweenInfo.new(0.3), {C0 = CFrame.new(1, 0.5, 0) * CFrame.Angles(0, math.rad(90), 0)})
+
+            tOut:Play()
+            tOut.Completed:Connect(function()
+                tReset:Play()
+                sRes:Play()
+                tReset.Completed:Connect(function()
+                    if HRP then HRP.CFrame = CFrame.new(HRP.Position, HRP.Position + initialCFrame.LookVector) end
+                    humanoid.AutoRotate = true
+                    if bg then bg:Destroy() end
+                end)
+            end)
+
+            task.spawn(function() task.wait(0.4); isAttacking = false end)
+        else
+            currentTrack:Play(0.1, 1000, 1)
+            currentTrack:AdjustSpeed(2.0)
+            task.wait(0.25)
+            isAttacking = false
+        end
+
+        -- Fling Tetikleyici
+        if totalM1Count >= 8 then
+            totalM1Count = 0
+            task.spawn(function() 
+                flinging = true; task.wait(flingDuration); flinging = false; 
+                if HRP then HRP.Velocity = Vector3.new(0,0,0) end 
+            end)
+        end
+
+        -- Combo & Cooldown
+        if combo >= 4 then 
+            combo = 1; onCooldown = true; 
+            task.spawn(function() task.wait(0.7); onCooldown = false end) 
+        else 
+            combo = combo + 1 
+        end
+    end
+
+    UserInputService.InputBegan:Connect(function(i, g) 
+        if not g and i.UserInputType == Enum.UserInputType.MouseButton1 then performM1() end 
+    end)
+end)
